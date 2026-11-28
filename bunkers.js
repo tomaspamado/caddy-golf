@@ -3,7 +3,7 @@
    and fed into the same hazard system as the hand-drawn ⚠ hazards (club advice, trouble %, distances). ============ */
 (function(){
   const bT=(e,p)=>S.lang==='pt'?p:e;
-  const KEY='caddy_bn2',RAD=2500,REF=1200,MAXD_NO_TARGET=220,CORR=40,MAXH=10;
+  const KEY='caddy_bn3',RAD=2500,REF=1200,MAXD_NO_TARGET=220,CORR=40,MAXH=10;
   const BN={items:{},cs:[],st:'idle',last:0,busy:false,drawKey:''};
   try{const j=JSON.parse(localStorage.getItem(KEY)||'null');if(j&&j.items&&j.cs){BN.items=j.items;BN.cs=j.cs;BN.st=Object.keys(j.items).length?'ok':'none';}}catch(e){}
   function persist(){try{localStorage.setItem(KEY,JSON.stringify({items:BN.items,cs:BN.cs}));}catch(e){}}
@@ -11,17 +11,18 @@
   /* ---------- fetch ---------- */
   const EP=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
   function query(c){
-    const a='(around:'+RAD+','+c.lat.toFixed(5)+','+c.lng.toFixed(5)+')';
-    return '[out:json][timeout:25];(nwr["golf"="bunker"]'+a+';nwr["golf"="water_hazard"]'+a+';nwr["golf"="lateral_water_hazard"]'+a+';nwr["natural"="sand"]["golf"]'+a+';);out geom;';
+    const a='(around:'+RAD+','+c.lat.toFixed(5)+','+c.lng.toFixed(5)+')',g='(around:1800,'+c.lat.toFixed(5)+','+c.lng.toFixed(5)+')';
+    return '[out:json][timeout:25];nwr["leisure"="golf_course"]'+g+';map_to_area->.gca;(nwr["golf"="bunker"]'+a+';nwr["golf"="water_hazard"]'+a+';nwr["golf"="lateral_water_hazard"]'+a+';nwr["natural"="sand"]["golf"]'+a+';nwr["natural"="water"](area.gca);nwr["natural"="sand"](area.gca);nwr["landuse"="basin"](area.gca););out geom;';
   }
   async function get(q){
     let err;
     for(const ep of EP){
       try{
-        const ac=new AbortController(),t=setTimeout(()=>ac.abort(),20000);
+        const ac=new AbortController(),t=setTimeout(()=>ac.abort(),14000);
         const r=await fetch(ep+'?data='+encodeURIComponent(q),{signal:ac.signal});clearTimeout(t);
         if(!r.ok)throw new Error('http '+r.status);
-        return await r.json();
+        const jj=await r.json();if(jj&&jj.remark&&/error|timed out|too many|rate|memory/i.test(jj.remark))throw new Error('overpass '+jj.remark);
+        return jj;
       }catch(e){err=e;}
     }
     throw err;
@@ -31,6 +32,7 @@
     (j.elements||[]).forEach(el=>{
       if(!el.tags)return;
       const g=el.tags.golf,k=(g==='bunker'||el.tags.natural==='sand')?'b':'w';
+      if(!g&&el.tags.natural!=='sand'&&el.tags.natural!=='water'&&el.tags.landuse!=='basin')return;
       if(el.type==='way'&&el.geometry&&el.geometry.length>=3)out[el.id]={k:k,p:el.geometry.map(p=>[+p.lat.toFixed(6),+p.lon.toFixed(6)])};
       else if(el.type==='relation'&&el.members)el.members.forEach((m,i)=>{if(m.type==='way'&&m.role!=='inner'&&m.geometry&&m.geometry.length>=3)out[el.id+'_'+i]={k:k,p:m.geometry.map(p=>[+p.lat.toFixed(6),+p.lon.toFixed(6)])};});
     });
@@ -42,10 +44,11 @@
     if(Date.now()-BN.last<(BN.st==='err'?90000:15000))return;
     BN.busy=true;BN.last=Date.now();const c={lat:R.me.lat,lng:R.me.lng};if(!Object.keys(BN.items).length)BN.st='loading';
     try{
-      const j=await get(query(c)),got=parse(j);
-      Object.assign(BN.items,got);BN.cs.push([c.lat,c.lng]);
+      const j=await get(query(c)),got=parse(j),n=Object.keys(got).length;
+      Object.assign(BN.items,got);
+      if(n||Object.keys(BN.items).length){BN.cs.push([c.lat,c.lng]);}else{BN.last=Date.now()+5*60000;}
       const ks=Object.keys(BN.items);if(ks.length>3000)ks.slice(0,ks.length-3000).forEach(k=>delete BN.items[k]);
-      BN.st=ks.length?'ok':'none';persist();
+      BN.st=ks.length?'ok':'none';BN.n=n;persist();
     }catch(e){BN.st=Object.keys(BN.items).length?'ok':'err';}
     BN.busy=false;BN.drawKey='';try{refresh();}catch(e){}
   }
@@ -130,13 +133,14 @@
       }).join('')+'</div>';
     }else if(R.me){
       const msg=BN.st==='loading'?bT('Looking for mapped bunkers…','A procurar bunkers no mapa…')
-        :BN.st==='none'?bT('No bunkers mapped here. Use ⚠ Hazard to add them.','Sem bunkers no mapa aqui. Usa ⚠ Obstáculo para os juntar.')
+        :BN.st==='none'?bT('No bunkers or water mapped within 2.5 km. Use ⚠ Hazard to add them.','Sem bunkers nem água no mapa a 2,5 km. Usa ⚠ Obstáculo para os juntar.')
         :BN.st==='err'?bT('Could not load bunkers (offline?). Use ⚠ Hazard.','Não deu para carregar os bunkers (sem rede?). Usa ⚠ Obstáculo.'):'';
-      if(msg)h+='<div class="sub center" style="margin-top:6px">'+msg+'</div>';
+      if(msg)h+='<div class="sub center" style="margin-top:6px">'+msg+(BN.st!=='loading'?' <button class="link" data-bn="retry">'+bT('Try again','Tentar outra vez')+'</button>':'')+'</div>';
     }
     return h;
   };
 
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-bn="retry"]');if(!b)return;BN.cs=[];BN.items={};BN.st='loading';BN.last=0;BN.busy=false;persist();try{refresh();}catch(_){}});
   const _rf=refresh;
   refresh=function(){try{sync();}catch(e){}const r=_rf.apply(this,arguments);try{tick();}catch(e){}return r;};
   window.__bn=BN;
