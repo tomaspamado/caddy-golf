@@ -6,9 +6,9 @@
   document.head.appendChild(st);
   let was=null;
   function sync(){
-    const on=!!S.round;
+    const on=!!S.round||!!R.hzEdit;
     document.body.classList.toggle('ongps',on);
-    const pc=document.getElementById('pclose');if(pc)pc.hidden=!on;
+    const pc=document.getElementById('pclose');if(pc)pc.hidden=!S.round;
     if(on&&was!==true){try{startGPS();}catch(e){}setTimeout(()=>{try{map.invalidateSize();refresh();}catch(e){}},50);}
     if(!on&&was!==false){/* the menu is the home: always open */
       try{if(watchId!=null&&ptab!=='range'){navigator.geolocation.clearWatch(watchId);watchId=null;}}catch(e){}
@@ -21,6 +21,6 @@
   const _op=openPanel;
   openPanel=function(t){const r=_op.apply(this,arguments);try{if(t==='range'&&!S.round&&watchId==null)startGPS();}catch(e){}try{const pc=document.getElementById('pclose');if(pc)pc.hidden=!S.round;}catch(e){}return r;};
   /* if anything closes the menu while no round is on, open it again */
-  new MutationObserver(()=>{if(!S.round&&document.getElementById('panel').hidden)setTimeout(()=>{if(!S.round&&document.getElementById('panel').hidden)openPanel(ptab||'round');},0);}).observe(document.getElementById('panel'),{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(()=>{if(!S.round&&!R.hzEdit&&document.getElementById('panel').hidden)setTimeout(()=>{if(!S.round&&!R.hzEdit&&document.getElementById('panel').hidden)openPanel(ptab||'round');},0);}).observe(document.getElementById('panel'),{attributes:true,attributeFilter:['hidden']});
   sync();
 })();

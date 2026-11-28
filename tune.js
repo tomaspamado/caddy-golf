@@ -102,7 +102,7 @@
     try{const h=(R.hzs||[]).find(x=>x.id===Number(b.dataset.id));if(h&&h.mk){memInit();S.hzMem=S.hzMem.filter(z=>z.k!==h.mk);save();}}catch(_){}
   },true);
   function syncMem(){
-    if(!R.me)return;
+    if(!R.me&&!R.hzEdit)return;
     memInit();
     let dirty=false;
     if(!R.hzStep){
@@ -118,12 +118,12 @@
       });
       if(S.hzMem.length>300){S.hzMem=S.hzMem.slice(-300);dirty=true;}
       /* far-away remembered hazards leave the live list (they stay in memory) */
-      const far=(R.hzs||[]).filter(h=>h.mk&&dist(R.me,h.a)>UNLOAD);
+      const far=(R.me&&!R.hzEdit)?(R.hzs||[]).filter(h=>h.mk&&dist(R.me,h.a)>UNLOAD):[];
       far.forEach(h=>{if(typeof delHz==='function')delHz(h.id);});
     }
     /* bring back remembered hazards near you */
     S.hzMem.forEach(z=>{
-      if(dist(R.me,z.a)>=LOAD)return;
+      if(!R.hzEdit&&(!R.me||dist(R.me,z.a)>=LOAD))return;
       if((R.hzs||[]).some(h=>h.mk===z.k||(!h.auto&&same(h.a,z.a)&&same(h.b,z.b))))return;
       R.hzs.push({id:++R.hzId,mk:z.k,a:L.latLng(z.a.lat,z.a.lng),b:L.latLng(z.b.lat,z.b.lng),w:z.w?L.latLng(z.w.lat,z.w.lng):null,kind:z.kind||null});
     });
