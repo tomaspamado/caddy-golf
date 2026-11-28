@@ -6,13 +6,42 @@ const TB_FW=[[0,2],[10,2.55],[20,2.75],[40,2.95],[70,3.15],[100,3.3],[150,3.65],
 function interp(t,x){if(x<=t[0][0])return t[0][1];for(let i=1;i<t.length;i++)if(x<=t[i][0]){const a=t[i-1],b=t[i];return a[1]+(b[1]-a[1])*(x-a[0])/(b[0]-a[0]);}const a=t[t.length-2],b=t[t.length-1];return b[1]+(b[1]-a[1])*(x-b[0])/(b[0]-a[0]);}
 function evPos(rem,green){return green&&rem<=12?interp(TB_GR,rem):interp(TB_FW,rem)+(rem<150?0.2:0.3);}
 function pipXY(x,y,P){let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)c=!c;}return c;}
+const ZS=(function(){const a=[];for(let i=0;i<12;i++)a.push(ZN[(i*17)%ZN.length]);return a;})();
 function decideCore(o){
-  const r=o.r,c0=S.cond,mphW=c0.windKmh/KMH_MPH,w=(MODES[r.mode]||{}).w||0,out=[];
+  const r=o.r,c0=S.cond,mphW=c0.windKmh/KMH_MPH,w=(MODES[r.mode]||{}).w||0,out=[],alts=[];
   const lieM=o.lieM||[1,1.25,1.5,1.7][c0.lie]||1;
-  const eOrig=interp(TB_FW,o.D0)+(lieM>1.2?0.3:0),pinY=o.pin.y;
-  (o.cands||[]).forEach(club=>{
-    const sw=swingOf(r,club);if(sw<0.55)return;
-    const sp=spread(club),dC=expDist(r,club),rollG=Math.min(dC,w*club.roll*r.rollMult/(1+r.pct));
+  const eOrig=interp(TB_FW,o.D0)+(lieM>1.2?0.3:0),pinY=o.pin.y,rm=r.rollMult||1;
+  const spC={},spOf=c=>spC[c.id]||(spC[c.id]=spread(c));
+  /* what happens on the NEXT shot from a landing spot: your own clubs and spread, aimed at the pin, with the same hazards */
+  const NVC={};
+  function nextShot(x,y){
+    const X=Math.round(x/4)*4,Y=Math.round(y/4)*4,dx=o.pin.x-X,dy=pinY-Y,d2=Math.hypot(dx,dy);
+    if(d2<25)return{ev:evPos(d2,o.green),d2:d2};
+    const key=X+','+Y,hit=NVC[key];if(hit)return hit;
+    const cl=(o.cands||[]).map(c=>({c:c,dc:c.carry+0.35*c.roll*rm})).sort((p,q)=>p.dc-q.dc);
+    const k=cl.findIndex(z=>z.dc>=d2*0.98),pick=[];
+    if(k<0){if(cl.length)pick.push(cl[cl.length-1]);}else{pick.push(cl[k]);if(k>0)pick.push(cl[k-1]);}
+    let best=null;
+    pick.forEach(z=>{
+      const sw2=Math.min(1,d2/z.dc);if(sw2<0.25)return;
+      const part=1-sw2,sp=spOf(z.c),sl=sp.lat/1.28*(1+0.4*part),sd=sp.dep/1.28*(1+0.8*part),al=Math.min(d2,z.dc),ux=dx/d2,uy=dy/d2;
+      let sum=0;
+      for(let i=0;i<ZS.length;i++){
+        const a=al+sd*ZS[i][1],lt=sl*ZS[i][0],px=X+ux*a+uy*lt,py=Y+uy*a-ux*lt;
+        const hz=o.hz?o.hz(px,py,false):0,rem=Math.hypot(px-o.pin.x,py-pinY);
+        if(hz===1)sum+=2+interp(TB_FW,d2);
+        else if(hz===2)sum+=1+interp(TB_FW,rem)+0.6;
+        else sum+=1+evPos(rem,o.green);
+      }
+      const ev=sum/ZS.length;
+      if(!best||ev<best.ev)best={ev:ev,club:z.c,d2:d2,sw:sw2};
+    });
+    if(best){const t=Math.min(1,(d2-25)/15);best={ev:t*best.ev+(1-t)*evPos(d2,o.green),club:best.club,d2:d2,sw:best.sw};}
+    else best={ev:evPos(d2,o.green),d2:d2};
+    return NVC[key]=best;
+  }
+  function evalClub(club,sw,dC,full){
+    const sp=spOf(club),rollG=Math.min(dC,w*club.roll*r.rollMult/(1+r.pct));
     const part=Math.max(0,1-Math.min(sw,1));
     const sl=sp.lat/1.28*lieM*(1+0.4*part),sdp=sp.dep/1.28*lieM*(1+0.8*part);
     const SL=Math.hypot(sl,mphW*0.3*dC*0.004),SD=Math.hypot(sdp,mphW*0.3*dC*0.008);
@@ -26,19 +55,36 @@ function decideCore(o){
         const rem=Math.hypot(x-o.pin.x,y-pinY);
         if(hz===1){sum+=2+eOrig;bad++;}
         else if(hz===2){sum+=1+interp(TB_FW,rem)+0.6;bad++;}
-        else sum+=1+evPos(rem,o.green)+((o.green&&y>pinY+12)?0.15:0);
+        else{
+          const nv=rem>=25?nextShot(x,y).ev:evPos(rem,o.green);
+          sum+=1+nv+((o.green&&y>pinY+12)?0.15:0);
+        }
       }
       return{c:cc,ev:sum/ZN.length,p:bad/ZN.length};});
     let b=res[0];res.forEach(q=>{if(q.ev<b.ev)b=q;});
     const z=res.find(q=>q.c===0)||res[0];
     if(b!==z&&z.ev-b.ev<0.03)b=z;
-    out.push({club:club,sw:sw,c:b.c,ev:b.ev,p:b.p,ev0:z.ev});
+    const nx=nextShot(b.c,dC);
+    return{club:club,sw:sw,c:b.c,ev:b.ev,p:b.p,ev0:z.ev,full:!!full,dC:dC,nx:(nx&&nx.club)?{club:nx.club,d2:nx.d2,sw:nx.sw}:null,left:nx?nx.d2:null};
+  }
+  (o.cands||[]).forEach(club=>{
+    const sw=swingOf(r,club);
+    if(sw>=0.55)out.push(evalClub(club,sw,expDist(r,club),false));
+    if(sw<0.9&&!o.noAim){
+      const dF=Math.max(0,(club.reach-c0.elev)/(1+r.pct));
+      if(dF>0)alts.push(evalClub(club,1,dF,true));
+    }
   });
   if(!out.length)return null;
   out.sort((a,b)=>a.ev-b.ev);
   const d=r.best?out.find(e=>e.club.id===r.best.id):null;
   let pick=out[0];if(d&&d.ev-pick.ev<0.015)pick=d;
-  return{club:pick.club,c:pick.c,ev:pick.ev,p:pick.p,list:out,altE:d,ce:pick};
+  /* the hole plan: best way to play this club-by-club, counting the shot after */
+  const pl={};
+  out.concat(alts).forEach(e=>{const k=e.club.id;if(!pl[k]||e.ev<pl[k].ev)pl[k]=e;});
+  const plans=Object.keys(pl).map(k=>pl[k]).sort((a,b)=>a.ev-b.ev).slice(0,3);
+  if(!plans.some(e=>e.club.id===pick.club.id)){const pe=pl[pick.club.id];if(pe)plans.push(pe);}
+  return{club:pick.club,c:pick.c,ev:pick.ev,p:pick.p,list:out,altE:d,ce:pick,plans:plans};
 }
 let decMemo={k:'',v:null};
 function decideApp(cx){
@@ -84,6 +130,17 @@ function drawZone(){
   }
   ln.zone=L.polygon(pts,{color:'#fff',weight:2,fillColor:'#16a34a',fillOpacity:.38,interactive:false}).addTo(map);
 }
+function planHTML(cx){
+  const d=cx&&cx.dec;if(!d||!d.plans||d.plans.length<2)return '';
+  const rows=d.plans.filter(p=>p.nx&&p.left>=25);if(!rows.length)return '';
+  const u=ul(),f=p=>esc(tc(p.club.name))+(p.full?' <small>'+T('full swing','swing completo')+'</small>':'');
+  let h='<div class="aim" style="background:#f2f6f3;color:var(--ink)"><b>'+T('Plan for this hole','Plano para este buraco')+'</b>';
+  const cur=cx.club?d.list.find(z=>z.club.id===cx.club.id):null,best=d.plans[0];
+  if(cur&&best.nx&&best.club.id!==cur.club.id&&cur.ev-best.ev>=0.1)
+    h+='<div style="margin:4px 0">'+T('{0} then {1} saves about {2} strokes over {3}.','{0} e depois {1} poupa cerca de {2} tacadas face a {3}.').replace('{0}',esc(tc(best.club.name))).replace('{1}',esc(tc(best.nx.club.name))).replace('{2}',(cur.ev-best.ev).toFixed(1)).replace('{3}',esc(tc(cur.club.name)))+'</div>';
+  h+=rows.map(p=>'<div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px"><span>'+f(p)+' → '+T('leaves','deixa')+' '+d1(p.left)+' '+u+' → <b>'+esc(tc(p.nx.club.name))+'</b></span><span class="sub">'+p.ev.toFixed(1)+(p.p>=0.05?' · ⚠ '+Math.round(p.p*100)+'%':'')+'</span></div>').join('');
+  return h+'<div class="sub" style="font-size:12px;margin-top:6px">'+T('Expected strokes from here, using your own spread. Tour-level baseline, so read it as a comparison, not a score.','Tacadas esperadas a partir daqui, com a tua dispersão. Base de profissionais, por isso serve para comparar, não é uma pontuação.')+'</div></div>';
+}
 function sheetHTML(){
   if(S.pending){
     const cl=S.clubs.find(x=>x.id===S.pending.club);
@@ -112,6 +169,7 @@ function sheetHTML(){
   const hh=club?hzHitFor(cx):null;
   if(hh){const safe=(hh.clear&&hh.clear.id!==club.id)?hh.clear:(hh.short&&hh.short.id!==club.id?hh.short:null);
     h+='<div class="hz"><div>⚠ '+tr('{0} lands in the hazard.',esc(tc(club.name)))+'</div>'+(safe?'<button class="sec" style="width:100%;margin-top:6px" data-act="selclub" data-id="'+safe.id+'">'+tr('Switch to {0}',esc(tc(safe.name)))+'</button>':'')+'</div>';}
+  try{h+=planHTML(cx);}catch(e){}
   if(cx.ce&&R.hzs.length&&cx.ce.p>=0.05)h+='<div class="why">⚠ '+tr('{0}% chance of trouble',Math.round(cx.ce.p*100))+'</div>';
   if(!mine&&r.alt&&cx.dec&&cx.dec.altE&&cx.ce&&club.id===r.best.id){const ae=cx.dec.altE;h+=(R.hzs.length&&ae.p-cx.ce.p>=0.08)?'<div class="aim">'+tr('{0} is safer than {1}: {2}% chance of trouble vs {3}%',esc(tc(club.name)),esc(tc(r.alt.name)),Math.round(cx.ce.p*100),Math.round(ae.p*100))+'</div>':'<div class="why">'+tr('Over {0}: better expected score.',esc(tc(r.alt.name)))+'</div>';}
   if(club&&r.best){const sw=swingOf(r,club);if(sw>0.2&&sw<0.95){const pc=Math.round(sw*100);h+='<div class="aim">'+tr('Swing about <b>{0}%</b> of a full shot ({1})',pc,swingWord(pc))+'</div>';}}
