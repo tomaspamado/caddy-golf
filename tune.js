@@ -87,28 +87,51 @@
     }catch(e){}
   };
 
-  /* ---- (4) remember hand-drawn hazards where you drew them ---- */
-  let restored=false;
+  /* ---- (4) remember hand-drawn hazards by GPS position: draw once, and they come back every time you are near ---- */
+  const LOAD=400,UNLOAD=900;
   function manual(){return (R.hzs||[]).filter(h=>!h.auto&&h.a&&h.b);}
   const pt=p=>p?{lat:+p.lat.toFixed(6),lng:+p.lng.toFixed(6)}:null;
+  const same=(p,q)=>p&&q&&dist(p,q)<2;
+  function memInit(){
+    if(S.hzMem)return;
+    S.hzMem=(S.hzSaved||[]).map((z,i)=>({k:'m'+Date.now().toString(36)+i,a:z.a,b:z.b,w:z.w||null,kind:z.kind||null}));
+  }
+  /* an explicit delete (the ✕ on a hazard card) removes it from memory too; moving to the next hole does not */
+  document.addEventListener('click',e=>{
+    const b=e.target.closest&&e.target.closest('[data-act="hzdel"]');if(!b)return;
+    try{const h=(R.hzs||[]).find(x=>x.id===Number(b.dataset.id));if(h&&h.mk){memInit();S.hzMem=S.hzMem.filter(z=>z.k!==h.mk);save();}}catch(_){}
+  },true);
+  function syncMem(){
+    if(!R.me)return;
+    memInit();
+    let dirty=false;
+    if(!R.hzStep){
+      manual().forEach(h=>{
+        const cur={a:pt(h.a),b:pt(h.b),w:pt(h.w),kind:h.kind||null};
+        let z=h.mk?S.hzMem.find(x=>x.k===h.mk):null;
+        if(!z){
+          z=S.hzMem.find(x=>same(x.a,h.a)&&same(x.b,h.b));
+          if(z){h.mk=z.k;}
+          else{z=Object.assign({k:'m'+Date.now().toString(36)+Math.floor(Math.random()*1e4)},cur);S.hzMem.push(z);h.mk=z.k;dirty=true;}
+        }
+        if(JSON.stringify([z.a,z.b,z.w||null,z.kind||null])!==JSON.stringify([cur.a,cur.b,cur.w,cur.kind])){z.a=cur.a;z.b=cur.b;z.w=cur.w;z.kind=cur.kind;dirty=true;}
+      });
+      if(S.hzMem.length>300){S.hzMem=S.hzMem.slice(-300);dirty=true;}
+      /* far-away remembered hazards leave the live list (they stay in memory) */
+      const far=(R.hzs||[]).filter(h=>h.mk&&dist(R.me,h.a)>UNLOAD);
+      far.forEach(h=>{if(typeof delHz==='function')delHz(h.id);});
+    }
+    /* bring back remembered hazards near you */
+    S.hzMem.forEach(z=>{
+      if(dist(R.me,z.a)>=LOAD)return;
+      if((R.hzs||[]).some(h=>h.mk===z.k||(!h.auto&&same(h.a,z.a)&&same(h.b,z.b))))return;
+      R.hzs.push({id:++R.hzId,mk:z.k,a:L.latLng(z.a.lat,z.a.lng),b:L.latLng(z.b.lat,z.b.lng),w:z.w?L.latLng(z.w.lat,z.w.lng):null,kind:z.kind||null});
+    });
+    if(dirty)save();
+  }
   const _rf=refresh;
   refresh=function(){
-    try{
-      if(R.me&&S.round){
-        if(!restored){
-          restored=true;
-          (S.hzSaved||[]).filter(z=>dist(R.me,z.a)<700).forEach(z=>{
-            if(manual().some(h=>dist(h.a,z.a)<2))return;
-            R.hzs.push({id:++R.hzId,a:L.latLng(z.a.lat,z.a.lng),b:L.latLng(z.b.lat,z.b.lng),w:z.w?L.latLng(z.w.lat,z.w.lng):null,kind:z.kind||null});
-          });
-        }else if(!R.hzStep){
-          const keep=(S.hzSaved||[]).filter(z=>dist(R.me,z.a)>=700);
-          const cur=manual().map(h=>({a:pt(h.a),b:pt(h.b),w:pt(h.w),kind:h.kind||null}));
-          const nxt=keep.concat(cur).slice(-120);
-          if(JSON.stringify(nxt)!==JSON.stringify(S.hzSaved||[])){S.hzSaved=nxt;save();}
-        }
-      }
-    }catch(e){}
+    try{syncMem();}catch(e){}
     return _rf.apply(this,arguments);
   };
 })();
