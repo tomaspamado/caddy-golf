@@ -22,7 +22,7 @@
     const v=_dc(o);
     if(v&&o.hz&&!o.noAim&&v.altE&&v.club.id!==v.altE.club.id){
       const d=v.altE;
-      if(!(d.p>=0.30&&d.ev-v.ev>=0.25))return{club:d.club,c:d.c,ev:d.ev,p:d.p,list:v.list,altE:d,ce:d};
+      if(!(d.p>=0.30&&d.ev-v.ev>=0.25))return{club:d.club,c:d.c,ev:d.ev,p:d.p,list:v.list,altE:d,ce:d,plans:v.plans};
     }
     return v;
   };
